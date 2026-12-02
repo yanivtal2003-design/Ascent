@@ -1,0 +1,302 @@
+{
+  "name": "Ascent",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// שליפת הזיכרון הסטטי של ה-Workflow\nconst staticData = $getWorkflowStaticData('global');\n\nconst now = Date.now();\nconst windowMs = 1000; // חלון זמן של שנייה אחת (1000 מילי-שניות)\nconst maxRequests = 10; // המקסימום המותר בשנייה\n\n// אתחול המערך אם זו ההרצה הראשונה\nif (!staticData.requestTimestamps) {\n  staticData.requestTimestamps = [];\n}\n\n// 1. סינון: שומרים רק בקשות שהגיעו בשנייה האחרונה\nstaticData.requestTimestamps = staticData.requestTimestamps.filter(\n  (timestamp) => now - timestamp < windowMs\n);\n\n// 2. הוספת הבקשה הנוכחית למניין\nstaticData.requestTimestamps.push(now);\n\n// 3. בדיקה האם עברנו את המגבלה\nconst currentRate = staticData.requestTimestamps.length;\nconst isOverLimit = currentRate > maxRequests;\n\n// החזרת הנתונים המקוריים מה-Webhook בתוספת סטטוס הבדיקה\nreturn $input.all().map((item) => {\n  return {\n    json: {\n      ...item.json,\n      rateLimitCheck: {\n        isOverLimit: isOverLimit,\n        requestsInLastSecond: currentRate,\n        limit: maxRequests\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -160
+      ],
+      "id": "c3861407-f7a0-4a13-af96-e8f7e789880c",
+      "name": "בודק אם יש יותר מדי נתונים"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "4a8e2f2d-29fa-40f8-8a94-ce587326b961",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        -160
+      ],
+      "id": "aef1f663-3cae-4d40-9e58-316c4f7814fd",
+      "name": "מקבל את הנתונים",
+      "webhookId": "4a8e2f2d-29fa-40f8-8a94-ce587326b961"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "2d39cf35-1bc0-4fb5-8809-64c99e69403d",
+              "leftValue": "={{ $json.rateLimit.isRateExceeded }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        448,
+        -160
+      ],
+      "id": "6da9df28-ce20-4adf-bc59-88e0fbdb312a",
+      "name": "שואל מה קורה אם יש יותר מדי נתונים"
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 429
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        -256
+      ],
+      "id": "3410ffb2-d8fd-4b36-b984-154b08366382",
+      "name": "יש יותר מדי נתונים, עוצרים הכל"
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        -64
+      ],
+      "id": "12790e37-cd19-49ca-8dc6-52448f1d0818",
+      "name": "הכל טוב, ממשיכים כרגיל"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of $input.all()) {\n  // ב-Webhook של n8n, הנתונים שנשלחים ב-POST יושבים לרוב בתוך item.json.body\n  // ה-Fallback ל-item.json מבטיח שזה יעבוד גם אם שלחת נתונים ב-GET או ישירות\n  const payload = item.json.body || item.json;\n  \n  const rawName = payload['שם'];\n  const rawAge = payload['גיל'];\n  \n  const errors = [];\n\n  // 1. בדיקת תקינות לשם: קיים, מסוג מחרוזת (string), ולא ריק אחרי ניקוי רווחים\n  const isNameValid = typeof rawName === 'string' && rawName.trim().length > 0;\n  if (!isNameValid) {\n    errors.push('השדה \"שם\" חסר או ריק');\n  }\n\n  // 2. בדיקת תקינות לגיל: קיים, לא ריק, והופך למספר הגיוני (גדול מ-0 וקטן מ-120)\n  const parsedAge = Number(rawAge);\n  const isAgeValid = \n    rawAge !== null && \n    rawAge !== undefined && \n    String(rawAge).trim() !== '' && \n    !Number.isNaN(parsedAge) && \n    parsedAge > 0 && \n    parsedAge <= 120;\n\n  if (!isAgeValid) {\n    errors.push('השדה \"גיל\" חסר, אינו מספר, או מחוץ לטווח (1-120)');\n  }\n\n  // 3. החזרת הפלט עם דגל תקינות ונתונים נקיים\n  results.push({\n    json: {\n      ...payload,\n      isValid: errors.length === 0,\n      errors: errors,\n      cleanedData: errors.length === 0 ? {\n        name: rawName.trim(),\n        age: parsedAge\n      } : null\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -64
+      ],
+      "id": "9ca56c2e-b0a9-43bb-ab63-f2c52128ed28",
+      "name": "בודק אם הנתונים עצמם תקינים"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO \"הרשימה של העובדים\" (\"שם\", \"גיל\", \"תעודת זהות\")\nVALUES (\n  '{{ $json[\"שם\"].replaceAll(\"'\", \"''\") }}',\n  {{ $json[\"גיל\"] }},\n  {{ $json[\"תעודת זהות\"] }}\n)\nON CONFLICT (\"תעודת זהות\") DO NOTHING;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1856,
+        -480
+      ],
+      "id": "cceda1f0-08e8-41a9-9e35-2f8fdbb8ed93",
+      "name": "מעדכן את המחשב של המנכ\"ל",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "postgres": {
+          "id": "OTIkAs3ByvGz5mlH",
+          "name": "Postgres account 3"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e43147bd-e71f-48f5-9bc8-87be584b6e45",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        -64
+      ],
+      "id": "fb0124fa-ffd0-4dda-8ced-a7748610ba0b",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO netunim_tkulim (\"שם\", \"גיל\", \"תעודת זהות\", \"חותמת זמן\")\nVALUES (\n  {{ $json[\"שם\"] ? `'${String($json[\"שם\"]).replace(/'/g, \"''\")}'` : 'NULL' }},\n  {{ !isNaN(Number($json[\"גיל\"])) && $json[\"גיל\"] !== '' ? Number($json[\"גיל\"]) : 'NULL' }},\n  {{ !isNaN(Number($json[\"תעודת_זהות\"])) && $json[\"תעודת_זהות\"] !== '' ? Number($json[\"תעודת_זהות\"]) : 'NULL' }},\n  NOW()\n)\nON CONFLICT (\"תעודת זהות\") \nDO UPDATE SET \n    \"שם\" = EXCLUDED.\"שם\",\n    \"גיל\" = EXCLUDED.\"גיל\",\n    \"חותמת זמן\" = EXCLUDED.\"חותמת זמן\";",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1328,
+        32
+      ],
+      "id": "878fe6b6-7b3d-4b6f-942d-0533e4c2e3b3",
+      "name": "מאגר נתונים של נתונים שגויים",
+      "credentials": {
+        "postgres": {
+          "id": "OTIkAs3ByvGz5mlH",
+          "name": "Postgres account 3"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "בודק אם יש יותר מדי נתונים": {
+      "main": [
+        [
+          {
+            "node": "שואל מה קורה אם יש יותר מדי נתונים",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "מקבל את הנתונים": {
+      "main": [
+        [
+          {
+            "node": "בודק אם יש יותר מדי נתונים",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "שואל מה קורה אם יש יותר מדי נתונים": {
+      "main": [
+        [
+          {
+            "node": "יש יותר מדי נתונים, עוצרים הכל",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "הכל טוב, ממשיכים כרגיל",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "הכל טוב, ממשיכים כרגיל": {
+      "main": [
+        [
+          {
+            "node": "בודק אם הנתונים עצמם תקינים",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "בודק אם הנתונים עצמם תקינים": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "מעדכן את המחשב של המנכ\"ל": {
+      "main": [
+        [],
+        [
+          {
+            "node": "מאגר נתונים של נתונים שגויים",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "מעדכן את המחשב של המנכ\"ל",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "מאגר נתונים של נתונים שגויים",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5e236a8a-f9ca-4d99-83b2-b4414b902cd6",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3421da53172170fd667aeeae04868692695c2ab093a65b729c9c4c584493bc7e"
+  },
+  "id": "sEWmZyZIHiC42iJa",
+  "tags": []
+}
